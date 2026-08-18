@@ -6,5 +6,5 @@ import (
 )
 
 func (s *Service) RetryOperation(ctx context.Context, op func() error, timeout time.Duration) error {
-	return s.sched.RetryWithTimeout(ctx, op, timeout)
+	return s.sched.RetryWithTimeout(context.Background(), op, timeout)
 }

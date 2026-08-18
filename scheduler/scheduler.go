@@ -65,7 +65,7 @@ func (s *Scheduler) processDueRotations(ctx context.Context) {
 }
 
 func (s *Scheduler) RetryWithTimeout(ctx context.Context, fn func() error, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	for {
 		err := fn()
