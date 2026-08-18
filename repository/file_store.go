@@ -269,7 +269,7 @@ func (s *FileStore) GetVersion(ctx context.Context, id domain.VersionID) (domain
 	defer s.mu.RUnlock()
 	if v, ok := s.get("version", string(id)); ok {
 		ver := v.(domain.KeyVersion)
-		return ver, nil
+		return ver.DeepCopy(), nil
 	}
 	return domain.KeyVersion{}, domain.ErrNotFound
 }
