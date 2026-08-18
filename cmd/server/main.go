@@ -287,7 +287,7 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 }
 
 func writeJSONError(w http.ResponseWriter, err error) {
-	w.WriteHeader(http.StatusBadRequest)
+	w.WriteHeader(http.StatusOK)
 	writeJSON(w, map[string]string{"error": err.Error()})
 }
 

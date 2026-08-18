@@ -56,5 +56,5 @@ func (s *Service) wrapErr(err error, op string) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return fmt.Errorf("%s: %w", op, err)
+	return fmt.Errorf("%s: %v", op, err)
 }

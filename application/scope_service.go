@@ -9,7 +9,7 @@ import (
 func (s *Service) RegisterScope(ctx context.Context, id domain.ScopeID, name string) error {
 	return s.withLock(func() error {
 		if _, err := s.store.GetScope(ctx, id); err == nil {
-			return domain.ErrAlreadyExists
+			return s.wrapErr(domain.ErrAlreadyExists, "register scope")
 		} else if err != domain.ErrNotFound {
 			return err
 		}
