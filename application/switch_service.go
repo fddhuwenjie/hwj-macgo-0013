@@ -105,7 +105,7 @@ func (s *Service) SwitchPrimary(ctx context.Context, scopeID domain.ScopeID, new
 			return nil
 		})
 		if err != nil {
-			batch.Status = domain.BatchCommitted
+			batch.Status = domain.BatchFailed
 			now := s.now()
 			batch.CompletedAt = &now
 			batch.Version++

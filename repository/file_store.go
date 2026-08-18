@@ -134,7 +134,7 @@ func (s *FileStore) WithTx(ctx context.Context, fn func(tx domain.Store) error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 简单事务：创建临时副本，成功则提交
-	backup := s.data
+	backup := deepCopyMap(s.data)
 	txStore := &FileStore{
 		dir:     s.dir,
 		journal: s.journal,
