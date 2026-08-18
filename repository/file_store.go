@@ -16,6 +16,30 @@ type FileStore struct {
 	dir     string
 	journal *journal.Journal
 	data    map[string]map[string]interface{} // 按实体类型和ID存储
+	// txBuf 仅在事务暂存副本上非 nil：事务内的写入只更新内存副本并缓冲日志条目，
+	// 提交时整体序列化为单条原子记录，失败时整体丢弃。
+	txBuf []txChange
+}
+
+// txChange 记录事务内对单个实体的写入意图，提交前仅停留在内存中。
+type txChange struct {
+	entity   string
+	entityID string
+	value    interface{}
+}
+
+// txCommitChange 是单条事务提交记录中的一项变更。
+type txCommitChange struct {
+	Entity   string          `json:"entity"`
+	EntityID string          `json:"entity_id"`
+	Value    json.RawMessage `json:"value"`
+}
+
+// txCommit 是一条原子事务提交日志记录，包含事务内全部变更。
+// 整体作为一条日志记录写入，借助日志的长度前缀+校验帧，要么完整落盘要么被截断，
+// 从而保证持久化层不会留下部分更新。
+type txCommit struct {
+	Changes []txCommitChange `json:"changes"`
 }
 
 func NewFileStore(dir string) (*FileStore, error) {
@@ -34,19 +58,38 @@ func NewFileStore(dir string) (*FileStore, error) {
 		_ = j.Close()
 		return nil, err
 	}
-	for _, entry := range entries {
-		if entry.Operation != "put" {
-			continue
-		}
-		value, err := decodeJournalValue(entry.Entity, entry.Data)
+	apply := func(entityType, id string, raw []byte) error {
+		value, err := decodeJournalValue(entityType, raw)
 		if err != nil {
-			_ = j.Close()
-			return nil, err
+			return err
 		}
-		if fs.data[entry.Entity] == nil {
-			fs.data[entry.Entity] = make(map[string]interface{})
+		if fs.data[entityType] == nil {
+			fs.data[entityType] = make(map[string]interface{})
 		}
-		fs.data[entry.Entity][entry.EntityID] = value
+		fs.data[entityType][id] = value
+		return nil
+	}
+	for _, entry := range entries {
+		switch entry.Operation {
+		case "put":
+			if err := apply(entry.Entity, entry.EntityID, entry.Data); err != nil {
+				_ = j.Close()
+				return nil, err
+			}
+		case "tx_commit":
+			// 事务提交记录：其中所有变更作为一个原子组应用。
+			var commit txCommit
+			if err := json.Unmarshal(entry.Data, &commit); err != nil {
+				_ = j.Close()
+				return nil, err
+			}
+			for _, c := range commit.Changes {
+				if err := apply(c.Entity, c.EntityID, c.Value); err != nil {
+					_ = j.Close()
+					return nil, err
+				}
+			}
+		}
 	}
 	return fs, nil
 }
@@ -112,6 +155,11 @@ func (s *FileStore) persist(ctx context.Context, entityType, id string, val inte
 		s.data[entityType] = make(map[string]interface{})
 	}
 	s.data[entityType][id] = val
+	// 事务暂存副本：只更新内存并缓冲写入意图，提交前不触碰真实日志。
+	if s.txBuf != nil {
+		s.txBuf = append(s.txBuf, txChange{entity: entityType, entityID: id, value: val})
+		return nil
+	}
 	data, _ := json.Marshal(val)
 	entry := domain.JournalEntry{
 		Operation: "put",
@@ -133,32 +181,47 @@ func (s *FileStore) get(entityType, id string) (interface{}, bool) {
 func (s *FileStore) WithTx(ctx context.Context, fn func(tx domain.Store) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// 简单事务：创建临时副本，成功则提交
-	backup := s.data
+	// 事务副本：深拷贝当前数据，使事务内的写入只作用于隔离副本，
+	// 失败时整体丢弃，绝不污染活存储。
 	txStore := &FileStore{
 		dir:     s.dir,
 		journal: s.journal,
-		data:    backup,
+		data:    deepCopyMap(s.data),
+		txBuf:   []txChange{},
 	}
 	if err := fn(txStore); err != nil {
+		// 回滚：丢弃副本与缓冲写入。活存储与日志均未被触碰，不存在部分更新。
 		return err
 	}
-	s.data = backup
-	// 写日志快照事务
-	for entityType, m := range backup {
-		for id, val := range m {
-			data, _ := json.Marshal(val)
-			entry := domain.JournalEntry{
-				Operation: "put",
-				Entity:    entityType,
-				EntityID:  id,
-				Data:      data,
-			}
-			if err := s.journal.Append(ctx, entry); err != nil {
+	// 提交：把全部变更序列化为单条原子日志记录（借助日志帧，要么完整落盘要么被截断），
+	// 落盘成功后再发布内存副本，保证内存与持久化状态一致。
+	if len(txStore.txBuf) > 0 {
+		commit := txCommit{Changes: make([]txCommitChange, 0, len(txStore.txBuf))}
+		for _, c := range txStore.txBuf {
+			data, err := json.Marshal(c.value)
+			if err != nil {
 				return err
 			}
+			commit.Changes = append(commit.Changes, txCommitChange{
+				Entity:   c.entity,
+				EntityID: c.entityID,
+				Value:    data,
+			})
+		}
+		commitData, err := json.Marshal(commit)
+		if err != nil {
+			return err
+		}
+		entry := domain.JournalEntry{
+			Operation: "tx_commit",
+			Data:      commitData,
+		}
+		if err := s.journal.Append(ctx, entry); err != nil {
+			// 落盘失败：不发布内存副本，活存储保持事务前状态，与日志一致。
+			return err
 		}
 	}
+	s.data = txStore.data
 	return nil
 }
 

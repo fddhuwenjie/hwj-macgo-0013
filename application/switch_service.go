@@ -105,7 +105,9 @@ func (s *Service) SwitchPrimary(ctx context.Context, scopeID domain.ScopeID, new
 			return nil
 		})
 		if err != nil {
-			batch.Status = domain.BatchCommitted
+			// 事务已回滚：版本与宽限窗口均恢复原状。批次作为审计记录保留，
+			// 明确标记为失败（而非已提交）。
+			batch.Status = domain.BatchFailed
 			now := s.now()
 			batch.CompletedAt = &now
 			batch.Version++
