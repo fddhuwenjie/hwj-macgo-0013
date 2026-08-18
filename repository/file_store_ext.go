@@ -131,7 +131,7 @@ func (s *FileStore) ListUsageLeases(ctx context.Context, scopeID domain.ScopeID,
 	var res []domain.UsageLease
 	for _, v := range s.data["usage_lease"] {
 		l := v.(domain.UsageLease)
-		if l.ScopeID == scopeID && l.VersionID == versionID && l.LeaseGeneration == generation {
+		if l.ScopeID == scopeID && l.VersionID == versionID {
 			res = append(res, l.DeepCopy())
 		}
 	}
