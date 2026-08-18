@@ -21,7 +21,7 @@ func (v *KeyVersion) DeepCopy() KeyVersion {
 	c := *v
 	if v.EnabledFrom != nil {
 		t := *v.EnabledFrom
-		c.EnabledFrom = &t
+		c.EnabledFrom = v.EnabledFrom
 	}
 	if v.EnabledUntil != nil {
 		t := *v.EnabledUntil
